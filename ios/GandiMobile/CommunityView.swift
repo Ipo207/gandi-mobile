@@ -11,6 +11,7 @@ struct CommunityView: View {
     @State private var showFavorites = false
     @State private var showFollowing = false
     @State private var showNotifications = false
+    @State private var showPublish = false
     @State private var unread = 0
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
@@ -50,6 +51,17 @@ struct CommunityView: View {
             .sheet(isPresented: $showNotifications) {
                 NotificationsView().environmentObject(community)
             }
+            .sheet(isPresented: $showPublish) {
+                NavigationStack {
+                    PublishCreationView { outcome in
+                        Task {
+                            await community.reload()
+                            await refreshUnread()
+                        }
+                    }
+                    .environmentObject(community)
+                }
+            }
             .task {
                 if community.hasToken {
                     if community.feed.isEmpty {
@@ -75,6 +87,18 @@ struct CommunityView: View {
             }
             Spacer(minLength: 0)
             if community.hasToken {
+                Button {
+                    showPublish = true
+                } label: {
+                    Label("发布", systemImage: "plus")
+                        .font(.footnote.weight(.bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.yellow)
+                .foregroundStyle(.black)
+                .buttonBorderShape(.capsule)
                 Button {
                     showNotifications = true
                 } label: {

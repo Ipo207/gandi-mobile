@@ -122,6 +122,43 @@ const pwaHead = `
         window.addEventListener('load', function () { navigator.serviceWorker.register('./sw.js').catch(function () {}); });
       }
     </script>
+    <!-- gandi-mobile：把编辑器的「发布」接到原生发布页（App 内走 WKWebView message handler） -->
+    <script>
+      (function () {
+        function toBase64(buf) {
+          var bytes = new Uint8Array(buf), chunks = [], step = 0x8000;
+          for (var i = 0; i < bytes.length; i += step) {
+            chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+          }
+          return btoa(chunks.join(''));
+        }
+        window.GandiEditorHost = {
+          openPublishDialog: function (data) {
+            try {
+              var handlers = window.webkit && window.webkit.messageHandlers;
+              if (handlers && handlers.gandiPublish) {
+                handlers.gandiPublish.postMessage({
+                  title: (data && data.title) || '',
+                  sb3: toBase64(data.sb3),
+                  cover: (data && data.cover) || null
+                });
+                return Promise.resolve({opened: true});
+              }
+              var blob = new Blob([data.sb3], {type: 'application/zip'});
+              var a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = ((data && data.title) || 'project') + '.sb3';
+              document.body.appendChild(a);
+              a.click();
+              setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+              return Promise.resolve({opened: true});
+            } catch (e) {
+              return Promise.resolve({opened: false});
+            }
+          }
+        };
+      })();
+    </script>
 `;
 replaceOnce(indexPath, 'PWA head tags', '  </head>', pwaHead + '  </head>');
 replaceOnce(indexPath, 'page title', '<title>Gandi 3.0</title>', '<title>Gandi 3 · 手机版</title>');

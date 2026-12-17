@@ -97,12 +97,16 @@ App 新增原生「社区」标签页，直接接入 CCW 网页版所用的社�
 | 我的收藏 / 我的关注 | `POST /creation_favorite/page` `{studentOid}`、`POST /student/following/page` `{studentOid}` |
 | 消息中心 | `POST /notification/v3/summary`、`POST /notification/v3/page` `{group,filter,cursor,pageSize}`、`POST /notification/v3/mark_read` `{group:"ALL", readToken}` |
 | 按标签浏览 | `POST /creation/search/page` `{forEveryone:true, tag}` |
+| 发布作品 | `POST /creation/create` → `POST /storage/post-policy`（`WORK_RELEASE_COVER` / `PROJECT_SB3`）+ COS 表单直传 → `POST /creation/submit` |
+
+发布作品（原生页面）：社区页右上角「＋ 发布」或内置编辑器点「发布」都会打开原生发布页。可填写标题、简介、版本、标签，封面可选相册图片或按标题自动生成，选择 `.sb3` 文件后依次执行：创建草稿 → 上传发布封面 → 上传 sb3 → 提交发布。内置编辑器通过注入 `window.GandiEditorHost.openPublishDialog` 把当前作品快照（sb3 + 舞台截图）交给原生发布页预填。
 
 ## 已知边界
 
-- 社区功能需要 CCW 账号登录（社区接口全部要求 token，未登录只返回 401）；已支持浏览、搜索、标签筛选、详情与游玩、表情点赞、收藏、关注、评论/回复/评论点赞、创作者主页、我的作品/收藏/关注、消息通知；
-- 「发布作品 / 修改已发布作品介绍」需要把 Gandi 3 工程压缩包和封面直传 CCW 云存储（`storage/post-policy` + COS 直传 + `creation/create` + `creation/submit`），依赖编辑器云端会话，暂未在 App 内提供，可在网页版发布。
-- 内置离线模式下不带 CCW 发布 / 多人协作（需要官方站点服务与构建期配置），编辑器本地功能完整；
+- 社区功能需要 CCW 账号登录（社区接口全部要求 token，未登录只返回 401）；已支持登录、浏览、搜索、标签筛选、详情与游玩、表情点赞、收藏、关注、评论/回复/评论点赞、创作者主页、我的作品/收藏/关注、消息通知、发布作品；
+- 发布接口按 CCW 网页版的事务顺序实现（建草稿 → 封面上传 `WORK_RELEASE_COVER` → sb3 上传 `PROJECT_SB3` → `creation/submit`），作品会以原创作品提交到社区，审核通过后公开展示；
+- 发布页不做多文件资源拆分（网页版会把 sb3 内素材拆到 `user_projects_assets`），App 直接上传完整 sb3（标准 sb3 压缩包自带素材）；如官方接口对素材有额外校验，以官方提示为准；
+- 内置离线模式下不带多人协作（需要官方站点服务与构建期配置），编辑器本地功能完整；
 - Swift 工程在 GitHub Actions 的 `macos-26` Runner 上编译，本地不需要 Mac；
 - 免费 Apple ID 自签周期 7 天，这是苹果限制。
 

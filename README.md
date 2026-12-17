@@ -63,9 +63,28 @@ gandi view --output shot.png
 - `wsEndpoint` 额外接受 `<wsBase>/<port>` 这一种形状（端口仍校验）；
 - 跳过非 loopback 来源拦截（信任由桥注入的标记保证）。
 
+## 社区（CCW 社区接口）
+
+App 新增原生「社区」标签页，直接接入 CCW 网页版所用的社区接口（`https://community-web.ccw.site`，全部 POST JSON，请求头 `token` 鉴权，响应 `{status:200, body}`）。接口路径与参数参照开源的 CCW 接口逆向文档 [open-ccw/ccw-api-api](https://github.com/open-ccw/ccw-api-api) 并用真实请求核对。
+
+| 功能 | 接口 |
+| --- | --- |
+| 推荐 | `POST /creation/recommend?page=&perPage=&sortField=createdAt&sortType=DESC`，body `{num, subjectType:"POTENTIAL"}` |
+| 精选 / 潜力 | `POST /creation/excellent/list`、`POST /creation/potential/list`，body `{num}` |
+| 热门 / 最新 / 搜索 / 标签 | `POST /creation/search/page?page=&perPage=&sortField=viewCount\|createdAt\|likeCount&sortType=DESC`，body `{forEveryone:true, keyword?, tag?}` |
+| 标签列表 | `POST /creation/tag/list`，body `{visibility:"PUBLIC"}` |
+| 作品详情 | `POST /creation/detail`，body `{oid, accessKey:"", mode:""}` |
+| 我的作品 | `POST /creation/own/page`，body `{statuses:[...], ignoreTypicalProject:false}` |
+| 当前用户 | `POST /students/self/detail`，body `{fields:[...], needExtraInfo:false, needGrade:false}` |
+
+> `gandi` CLI 本身只有编辑器/工程类命令，没有社区命令，所以社区是 App 直接调 CCW 社区 REST 接口；CLI 桥保持不变。
+
+登录方式：App 内「登录共创世界」会打开官方登录页，登录成功后自动读取 `ccw.site` 的 HttpOnly `token` cookie 保存到本机并校验（不会上传到任何第三方）；也可以在设置里手动粘贴令牌。作品详情页的「开始游玩」用 WKWebView 打开 `https://www.ccw.site/detail/<oid>` 官方播放器——游戏运行时必须用网页引擎，其余界面均为原生 SwiftUI。
+
 ## 已知边界
 
-- 内置离线模式下不带 CCW 社区登录 / 发布 / 多人协作（需要官方站点服务与构建期配置），编辑器本地功能完整；
+- 社区功能需要 CCW 账号登录（社区接口全部要求 token，未登录只返回 401）；发布作品、点赞、评论等写操作暂未接入，社区页目前是浏览 + 搜索 + 游玩 + 我的作品；
+- 内置离线模式下不带 CCW 发布 / 多人协作（需要官方站点服务与构建期配置），编辑器本地功能完整；
 - Swift 工程在 GitHub Actions 的 `macos-26` Runner 上编译，本地不需要 Mac；
 - 免费 Apple ID 自签周期 7 天，这是苹果限制。
 

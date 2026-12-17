@@ -49,7 +49,8 @@ final class AppModel: ObservableObject {
             let s = LocalServer(root: root)
             try s.start()
             server = s
-            if let port = s.port, let url = URL(string: "http://127.0.0.1:\(port)/index.html") {
+            let port = s.port
+            if port != 0, let url = URL(string: "http://127.0.0.1:\(port)/index.html") {
                 localEditorURL = url
                 return url
             }

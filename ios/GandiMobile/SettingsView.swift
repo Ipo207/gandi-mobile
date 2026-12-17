@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var community: CommunityStore
+    @State private var showLogin = false
 
     var body: some View {
         NavigationStack {
@@ -9,6 +11,7 @@ struct SettingsView: View {
                 Backdrop()
                 ScrollView {
                     VStack(spacing: 16) {
+                        ccwCard
                         bridgeCard
                         aboutCard
                     }
@@ -71,6 +74,88 @@ struct SettingsView: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 26))
+    }
+
+    private var ccwCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("共创世界账号", systemImage: "person.2.fill")
+                .font(.headline)
+                .foregroundStyle(.white)
+            if community.hasToken {
+                let meName = community.me?.name ?? ""
+                Text(meName.isEmpty ? "已登录（令牌保存在本机）" : "已登录：" + meName)
+                    .font(.footnote)
+                    .foregroundStyle(.green.opacity(0.9))
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            let ok = await community.verify()
+                            if ok { await community.reload(); await community.loadTags() }
+                        }
+                    } label: {
+                        Label("重新验证", systemImage: "checkmark.shield")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.glass)
+                    Button(role: .destructive) {
+                        community.logout()
+                    } label: {
+                        Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.glass)
+                }
+                if let e = community.error {
+                    Text(e).font(.caption).foregroundStyle(.orange)
+                }
+            } else {
+                Text("在「社区」页登录共创世界账号后，可浏览推荐、精选、热门作品并搜索、游玩。也可以手动粘贴网页版令牌。")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.6))
+                Button {
+                    showLogin = true
+                } label: {
+                    Label("登录共创世界", systemImage: "person.crop.circle.badge.checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.yellow)
+                .foregroundStyle(.black)
+                SecureField("或粘贴 token", text: Binding(
+                    get: { community.token },
+                    set: { community.token = $0 }
+                ))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(.callout, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(12)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                Button {
+                    Task { _ = await community.verify() }
+                } label: {
+                    Text("验证令牌")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                }
+                .buttonStyle(.glass)
+                if let e = community.error {
+                    Text(e).font(.caption).foregroundStyle(.orange)
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .fullScreenCover(isPresented: $showLogin) {
+            CCWLoginSheet()
+                .environmentObject(community)
+        }
     }
 
     private var aboutCard: some View {

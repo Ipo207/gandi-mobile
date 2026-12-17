@@ -6,6 +6,7 @@ struct RootView: View {
     var body: some View {
         TabView {
             Tab("主页", systemImage: "house.fill") { HomeView() }
+            Tab("社区", systemImage: "globe.asia.australia.fill") { CommunityView() }
             Tab("作品", systemImage: "square.stack.3d.up.fill") { FilesView() }
             Tab("终端", systemImage: "terminal.fill") { CliView() }
             Tab("设置", systemImage: "gearshape.fill") { SettingsView() }

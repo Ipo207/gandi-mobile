@@ -1,0 +1,75 @@
+# Gandi 3 手机版（共创世界）· iOS 原生 App + CLI 桥
+
+在 iPhone 上使用完整的 **Gandi 3（共创世界）** 编辑器，并通过局域网接入电脑上的 `gandi` CLI。
+
+- **原生 iOS App（SwiftUI，iOS 26+）**：主页、作品、终端、设置全部是原生界面，适配 **Liquid Glass**（`glassEffect`、`GlassEffectContainer`、`.buttonStyle(.glass)`、`.tabBarMinimizeBehavior`）。只有编辑器画布本身是内置的 Gandi 3 Web 引擎（WKWebView + 本地 HTTP 服务，离线可用）。
+- **完整编辑器**：由 GitHub Actions 拉取开源上游 [kukemc/gandi3](https://github.com/kukemc/gandi3)（MIT）现场编译：积木页、造型、音乐工作台、物理 / 光照 / 粒子 / 瓦片地图、动画状态机、调试器、AI 面板。
+- **接入共创世界 CLI（`@kukemc/gandi-cli`）**：`bridge/` 里的零依赖 Node 小服务把「电脑本机 127.0.0.1:17396 的 gandi CLI hub」桥接给同一 Wi-Fi 下的手机，既能让手机上的编辑器连上 CLI（`gandi pull / push / run / state` 直接操作手机上的作品），也提供原生终端页远程执行 gandi 子命令。
+
+## 目录
+
+| 路径 | 作用 |
+| --- | --- |
+| `ios/` | 原生 SwiftUI App（XcodeGen 工程描述在 `ios/project.yml`） |
+| `patch/apply-mobile.mjs` | 构建时给上游 Gandi 3 编辑器打的补丁：可注入的 CLI 桥模式（`window.__GANDI_MOBILE_BRIDGE__`）+ PWA 元数据 |
+| `app/pwa/` | PWA 清单、Service Worker、图标（Pages 站点也会用到） |
+| `bridge/gandi-mobile-bridge.mjs` | 局域网 CLI 桥（零依赖，Node ≥ 20） |
+| `.github/workflows/build.yml` | 编译编辑器 → 部署 GitHub Pages → macOS 26 Runner 编译 iOS App → 发布未签名 IPA |
+
+## 安装 iOS App
+
+1. 打开 [Releases › ios-latest](https://github.com/Ipo207/gandi-mobile/releases/tag/ios-latest)，下载 `GandiMobile-unsigned.ipa`（或在 Actions 的 `GandiMobile-unsigned-ipa` artifact 里下载）。
+2. App 未签名，需要用你自己的 Apple ID 自签：
+   - 电脑上打开 **爱思助手** →「工具箱 › IPA签名」→ 添加 IPA → 用自己的 Apple ID 签名 → 安装到手机（手机需信任描述文件：设置 › 通用 › VPN与设备管理）；
+   - 或使用 Sideloadly / AltStore。
+   - 免费 Apple ID 签名 7 天过期，到期重新签名即可；自签 App 的本地数据会保留（应用商店以外的重签覆盖安装通常不丢 Documents/WebView 数据，建议重要作品及时导出 `.sb3`）。
+3. 系统要求：iOS 26 及以上（Liquid Glass API）。
+
+## 接入 gandi CLI
+
+电脑上（以 Windows 为例，需 Node.js ≥ 20）：
+
+```sh
+npm install -g @kukemc/gandi-cli
+gandi start                     # 启动本机 CLI hub（127.0.0.1:17396）
+node bridge/gandi-mobile-bridge.mjs
+```
+
+桥启动后终端会打印：
+
+- `手机打开编辑器： http://<电脑IP>:8787/`
+- `手机 CLI 终端： http://<电脑IP>:8787/__console?token=...`（在原生 App 的「设置」里填桥地址和这个 token）
+
+手机 App 里：
+
+1. 设置 → 填「桥地址」（如 `http://192.168.1.10:8787`）和「控制台令牌」；
+2. 打开「编辑器改从电脑桥加载」→ 主页「打开编辑器」；编辑器里 设置 → CLI → 连接 CLI → 在弹出的本机授权页确认一次；
+3. 之后在电脑终端（或 App 的「终端」页）跑：
+
+```sh
+gandi up                        # 绑定手机上的编辑器/作品
+gandi pull game                 # 把手机里的作品拉到本地
+gandi run --frames 60
+gandi view --output shot.png
+```
+
+> 手机与电脑需在同一 Wi-Fi。桥的作用是把本机 loopback 的 CLI hub 用同源反代方式暴露给手机页面，并保持 device hub 原有的 Host/Origin/一次性授权校验。
+
+## 编辑器改了什么
+
+上游代码只改 `packages/editor/src/agent/deviceConnection.ts` 与 `index.html`（补丁逐条精确匹配，上游改动会直接报错）。只有页面被注入了 `window.__GANDI_MOBILE_BRIDGE__`（由桥或 App 注入）时才启用桥模式，官方站点 / 桌面版行为不变：
+
+- `DEVICE_HUB_URL` 支持运行时同源相对路径；
+- `wsEndpoint` 额外接受 `<wsBase>/<port>` 这一种形状（端口仍校验）；
+- 跳过非 loopback 来源拦截（信任由桥注入的标记保证）。
+
+## 已知边界
+
+- 内置离线模式下不带 CCW 社区登录 / 发布 / 多人协作（需要官方站点服务与构建期配置），编辑器本地功能完整；
+- Swift 工程在 GitHub Actions 的 `macos-26` Runner 上编译，本地不需要 Mac；
+- 免费 Apple ID 自签周期 7 天，这是苹果限制。
+
+## 许可
+
+- 本仓库代码 MIT。
+- Gandi 3 编辑器 © kukemc and the Gandi 3 contributors，MIT，见上游仓库。

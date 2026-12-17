@@ -1,0 +1,13 @@
+{
+  "name": "gandi-mobile-bridge",
+  "version": "1.0.0",
+  "description": "局域网桥：让手机上的 Gandi 3 编辑器接入电脑上的 gandi CLI（device hub）",
+  "type": "module",
+  "bin": {
+    "gandi-mobile-bridge": "gandi-mobile-bridge.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

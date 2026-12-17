@@ -1,0 +1,170 @@
+name: Build Gandi 3 Mobile (Web engine + iOS app)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: https://github.com/kukemc/gandi3.git
+  # 上游 Gandi 3 的固定提交（2026-12-15，首个开源版之后）。升级时改这里即可。
+  UPSTREAM_SHA: 55ce9347e36a01ca34d4be80978641155d9fefff
+
+jobs:
+  web:
+    name: Build editor engine (web assets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout gandi-mobile
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream gandi3 (pinned)
+        run: |
+          mkdir -p _upstream
+          cd _upstream
+          git init -q
+          git remote add origin "$UPSTREAM_REPO"
+          git fetch --depth 1 origin "$UPSTREAM_SHA"
+          git checkout -q FETCH_HEAD
+          git rev-parse HEAD
+
+      - name: Apply gandi-mobile patch
+        run: node patch/apply-mobile.mjs _upstream/packages/editor
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: _upstream/package.json
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: _upstream/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: _upstream
+        run: pnpm install --frozen-lockfile
+
+      - name: Build engine extensions (fx)
+        working-directory: _upstream
+        run: pnpm --filter @gandi3/fx build
+
+      - name: Type-check editor
+        working-directory: _upstream
+        run: pnpm --filter @gandi3/editor typecheck
+
+      - name: Build editor (relative base)
+        working-directory: _upstream/packages/editor
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: node ./node_modules/vite/bin/vite.js build --base=./
+
+      - name: Assemble static site
+        run: |
+          mkdir -p site
+          cp -R _upstream/packages/editor/dist/. site/
+          touch site/.nojekyll
+          ls -la site | head -20
+          echo "--- index.html markers ---"
+          grep -o 'manifest.webmanifest\|apple-touch-icon\|assets/[^"]*\.js\|blocks/' site/index.html | sort -u | head
+
+      - name: Upload site artifact (for iOS job + Pages)
+        uses: actions/upload-artifact@v4
+        with:
+          name: gandi-mobile-site
+          path: site
+          retention-days: 30
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    name: Deploy Pages
+    needs: web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  ios:
+    name: Build iOS app (unsigned IPA)
+    needs: web
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout gandi-mobile
+        uses: actions/checkout@v4
+
+      - name: Download editor site
+        uses: actions/download-artifact@v4
+        with:
+          name: gandi-mobile-site
+          path: ios/GandiMobile/Resources/www
+
+      - name: Show Xcode
+        run: |
+          xcodebuild -version
+          ls /Applications | grep -i xcode || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build for device (no signing)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project GandiMobile.xcodeproj -scheme GandiMobile -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build.log | tail -n 80
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          APP="build/Build/Products/Release-iphoneos/GandiMobile.app"
+          ls -la "$APP" | head -20
+          rm -rf Payload GandiMobile-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry GandiMobile-unsigned.ipa Payload
+          ls -lh GandiMobile-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GandiMobile-unsigned-ipa
+          path: ios/GandiMobile-unsigned.ipa
+          retention-days: 30
+
+      - name: Publish IPA to Release (ios-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ios-latest >/dev/null 2>&1 || \
+            gh release create ios-latest --title "Gandi 3 手机版 · 未签名 IPA" --notes "iOS 26+，使用 GitHub Actions 编译，未签名。用爱思助手 / Sideloadly 用自己的 Apple ID 签名安装。" --prerelease
+          gh release upload ios-latest ios/GandiMobile-unsigned.ipa --clobber

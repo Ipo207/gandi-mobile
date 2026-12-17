@@ -1,0 +1,46 @@
+name: GandiMobile
+options:
+  bundleIdPrefix: ink.kuke.gandi
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+targets:
+  GandiMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: GandiMobile
+        excludes:
+          - "Resources/**"
+          - "Info.plist"
+      - path: GandiMobile/Resources/www
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ink.kuke.gandi.mobile
+        PRODUCT_NAME: GandiMobile
+        INFOPLIST_FILE: GandiMobile/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: "NO"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+schemes:
+  GandiMobile:
+    build:
+      targets:
+        GandiMobile: all
+    run:
+      config: Debug
+    archive:
+      config: Release

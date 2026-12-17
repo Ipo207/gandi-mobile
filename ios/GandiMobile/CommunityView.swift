@@ -8,6 +8,10 @@ struct CommunityView: View {
     @State private var selected: CCWCreation?
     @State private var mine: [CCWCreation] = []
     @State private var showMineSelf = false
+    @State private var showFavorites = false
+    @State private var showFollowing = false
+    @State private var showNotifications = false
+    @State private var unread = 0
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
@@ -37,11 +41,23 @@ struct CommunityView: View {
                 CCWLoginSheet()
                     .environmentObject(community)
             }
+            .sheet(isPresented: $showFavorites) {
+                NavigationStack { FavoritesView().environmentObject(community) }
+            }
+            .sheet(isPresented: $showFollowing) {
+                NavigationStack { FollowingView().environmentObject(community) }
+            }
+            .sheet(isPresented: $showNotifications) {
+                NotificationsView().environmentObject(community)
+            }
             .task {
-                if community.hasToken && community.feed.isEmpty {
-                    _ = await community.verify()
-                    await community.reload()
-                    await community.loadTags()
+                if community.hasToken {
+                    if community.feed.isEmpty {
+                        _ = await community.verify()
+                        await community.reload()
+                        await community.loadTags()
+                    }
+                    await refreshUnread()
                 }
             }
         }
@@ -60,11 +76,35 @@ struct CommunityView: View {
             Spacer(minLength: 0)
             if community.hasToken {
                 Button {
-                    Task {
-                        if community.me == nil { _ = await community.verify() }
-                        mine = (try? await community.myCreations()) ?? []
-                        showMineSelf = true
+                    showNotifications = true
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: unread > 0 ? "bell.fill" : "bell")
+                            .font(.footnote.weight(.semibold))
+                            .frame(width: 34, height: 34)
+                            .glassEffect(.regular, in: .circle)
+                        if unread > 0 {
+                            Text(unread > 99 ? "99+" : "\(unread)")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.red, in: Capsule())
+                                .offset(x: 4, y: -4)
+                        }
                     }
+                }
+                .buttonStyle(.plain)
+                Menu {
+                    Button {
+                        Task {
+                            if community.me == nil { _ = await community.verify() }
+                            mine = (try? await community.myCreations()) ?? []
+                            showMineSelf = true
+                        }
+                    } label: { Label("我的作品", systemImage: "square.stack.3d.up.fill") }
+                    Button { showFavorites = true } label: { Label("我的收藏", systemImage: "bookmark.fill") }
+                    Button { showFollowing = true } label: { Label("我的关注", systemImage: "person.2.fill") }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "person.crop.circle.fill")
@@ -74,9 +114,8 @@ struct CommunityView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
+                    .glassEffect(.regular, in: .capsule)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
                 .sheet(isPresented: $showMineSelf) {
                     NavigationStack {
                         MyCreationsSheet(items: mine) { item in
@@ -102,6 +141,12 @@ struct CommunityView: View {
             }
         }
         .padding(.top, 6)
+    }
+
+    private func refreshUnread() async {
+        if let s = try? await community.notificationSummary() {
+            unread = s.totalUnread
+        }
     }
 
     private var searchBar: some View {
@@ -364,13 +409,35 @@ struct CreationDetailView: View {
     let initial: CCWCreation
     @State private var creation: CCWCreation
     @State private var playing = false
-    @State private var loadingDetail = true
     @State private var detailError: String?
+    @State private var creatorOid: String?
+    @State private var activeTagName: String?
+
+    // 互动状态
+    @State private var likeAction: String?
+    @State private var isFavorited = false
+    @State private var isFollowing = false
+    @State private var actionError: String?
+    @State private var busy = false
+
+    // 评论
+    @State private var comments: [CCWComment] = []
+    @State private var commentTotal = 0
+    @State private var commentsLoading = false
+    @State private var commentText = ""
+    @State private var replyTarget: CCWComment?
+    @State private var sending = false
+    @State private var commentsError: String?
+    @State private var repliesMap: [Int: [CCWComment]] = [:]
+    @State private var expanded: Set<Int> = []
+    @FocusState private var inputFocused: Bool
 
     init(initial: CCWCreation) {
         self.initial = initial
         _creation = State(initialValue: initial)
     }
+
+    private var myOid: String? { community.me?.oid }
 
     var body: some View {
         ZStack {
@@ -379,34 +446,195 @@ struct CreationDetailView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     cover
                     titleBlock
+                    actionBar
+                    if let e = actionError {
+                        Text(e).font(.caption).foregroundStyle(.orange)
+                    }
                     statsRow
                     if !creation.desc.isEmpty { descriptionCard }
                     if !creation.tags.isEmpty { tagsRow }
                     playButton
+                    commentsSection
                     if let e = detailError {
-                        Text(e)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
+                        Text(e).font(.caption).foregroundStyle(.orange)
                     }
                 }
                 .padding(.horizontal, 18)
-                .padding(.bottom, 110)
+                .padding(.top, 4)
+                .padding(.bottom, 30)
             }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if community.hasToken { commentInputBar }
         }
         .navigationTitle(creation.title)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $creatorOid) { oid in
+            CreatorView(oid: oid)
+        }
         .task {
-            defer { loadingDetail = false }
-            if let d = try? await community.detail(oid: initial.oid) {
-                creation = d
-            } else {
-                detailError = "详情加载失败，显示的是列表概要"
-            }
+            await loadAll()
         }
         .fullScreenCover(isPresented: $playing) {
             CCWPlayerScreen(creation: creation)
         }
     }
+
+    // MARK: 加载
+
+    private func loadAll() async {
+        if let d = try? await community.detail(oid: initial.oid) {
+            creation = d
+        } else if community.hasToken {
+            detailError = "详情加载失败，显示的是列表概要"
+        }
+        guard community.hasToken else { return }
+        if community.me == nil { _ = await community.verify() }
+        isFollowing = creation.authorFollowing == "FOLLOWED" || creation.authorFollowing == "BOTH_FOLLOWED"
+        likeAction = await community.likeDetail(creationOid: creation.oid)
+        isFavorited = await community.favoriteDetail(creationOid: creation.oid)
+        await loadComments()
+        await community.view(creationOid: creation.oid)
+        if let a = creation.authorOid, a != myOid, !isFollowing {
+            if let card = try? await community.userCard(oid: a) {
+                if card.isFollowing { isFollowing = true }
+            }
+        }
+    }
+
+    private func loadComments() async {
+        commentsLoading = true
+        commentsError = nil
+        do {
+            let p = try await community.comments(creationOid: creation.oid, page: 1)
+            comments = p.data
+            commentTotal = max(p.totalNum ?? p.data.count, p.data.count)
+        } catch {
+            commentsError = (error as? CCWError)?.errorDescription ?? error.localizedDescription
+        }
+        commentsLoading = false
+    }
+
+    // MARK: 互动
+
+    private func like(_ action: String) async {
+        guard !busy else { return }
+        busy = true; actionError = nil
+        defer { busy = false }
+        do {
+            try await community.like(creationOid: creation.oid, action: action)
+            if likeAction == nil {
+                creation = creation.withLike(creation.likeCount + 1)
+            }
+            likeAction = action
+        } catch {
+            actionError = (error as? CCWError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func toggleFavorite() async {
+        guard !busy else { return }
+        busy = true; actionError = nil
+        defer { busy = false }
+        let target = !isFavorited
+        do {
+            try await community.setFavorite(creationOid: creation.oid, favorite: target)
+            isFavorited = target
+            creation = creation.withFavorite(max(0, creation.favoriteCount + (target ? 1 : -1)))
+        } catch {
+            actionError = (error as? CCWError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func toggleFollow() async {
+        guard let a = creation.authorOid, !a.isEmpty, !busy else { return }
+        busy = true; actionError = nil
+        defer { busy = false }
+        let target = !isFollowing
+        do {
+            try await community.setFollowing(userOid: a, follow: target)
+            isFollowing = target
+        } catch {
+            actionError = (error as? CCWError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func sendComment() async {
+        let text = commentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !sending else { return }
+        sending = true; commentsError = nil
+        defer { sending = false }
+        do {
+            if let target = replyTarget {
+                let c = try await community.replyComment(commentId: target.id, content: text)
+                let floorId = target.parentId ?? target.id
+                if c.id != 0 {
+                    var list = repliesMap[floorId] ?? []
+                    list.append(c)
+                    repliesMap[floorId] = list
+                    if let idx = comments.firstIndex(where: { $0.id == floorId }) {
+                        comments[idx] = comments[idx].withReplyCount(comments[idx].replyCount + 1)
+                    }
+                }
+                expanded.insert(floorId)
+                replyTarget = nil
+            } else {
+                let c = try await community.postComment(creationOid: creation.oid, content: text)
+                if c.id != 0 { comments.insert(c, at: 0) }
+                commentTotal += 1
+                creation = creation.withCommentCount(creation.commentCount + 1)
+                if community.me == nil { _ = await community.verify() }
+                await loadComments()
+            }
+            commentText = ""
+            inputFocused = false
+        } catch {
+            commentsError = (error as? CCWError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func toggleReplies(_ c: CCWComment) async {
+        if expanded.contains(c.id) {
+            expanded.remove(c.id)
+            return
+        }
+        expanded.insert(c.id)
+        if repliesMap[c.id] != nil { return }
+        do {
+            let p = try await community.replies(topicId: c.topicId ?? c.id, parentId: c.id)
+            repliesMap[c.id] = p.data
+        } catch {
+            commentsError = (error as? CCWError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func toggleCommentLike(_ c: CCWComment) async {
+        let target = !c.liked
+        do {
+            try await community.setCommentLike(commentId: c.id, like: target)
+            replaceComment(c.withLike(max(0, c.likeCount + (target ? 1 : -1)), target))
+        } catch {
+            commentsError = (error as? CCWError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func replaceComment(_ c: CCWComment) {
+        if let i = comments.firstIndex(where: { $0.id == c.id }) {
+            comments[i] = c
+            return
+        }
+        for (k, v) in repliesMap {
+            if let i = v.firstIndex(where: { $0.id == c.id }) {
+                var list = v
+                list[i] = c
+                repliesMap[k] = list
+                return
+            }
+        }
+    }
+
+    // MARK: 顶部信息
 
     private var cover: some View {
         ZStack {
@@ -431,36 +659,126 @@ struct CreationDetailView: View {
     }
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(creation.title)
                 .font(.title2.weight(.bold))
                 .foregroundStyle(.white)
             HStack(spacing: 8) {
-                AsyncImage(url: creation.avatarURL) { phase in
-                    if let img = phase.image {
-                        img.resizable().scaledToFill()
-                    } else {
-                        Circle().fill(Color.white.opacity(0.15))
+                Button {
+                    if let oid = creation.authorOid, !oid.isEmpty { creatorOid = oid }
+                } label: {
+                    HStack(spacing: 8) {
+                        AsyncImage(url: creation.avatarURL) { phase in
+                            if let img = phase.image {
+                                img.resizable().scaledToFill()
+                            } else {
+                                Circle().fill(Color.white.opacity(0.15))
+                            }
+                        }
+                        .frame(width: 30, height: 30)
+                        .clipShape(Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(creation.authorName)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                            if let bio = creation.authorBio, !bio.isEmpty {
+                                Text(bio)
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.5))
+                                    .lineLimit(1)
+                            }
+                        }
                     }
                 }
-                .frame(width: 26, height: 26)
-                .clipShape(Circle())
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(creation.authorName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    if let bio = creation.authorBio, !bio.isEmpty {
-                        Text(bio)
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
-                            .lineLimit(1)
+                .buttonStyle(.plain)
+                Spacer(minLength: 4)
+                if community.hasToken, let a = creation.authorOid, !a.isEmpty, a != myOid {
+                    Button {
+                        Task { await toggleFollow() }
+                    } label: {
+                        Label(isFollowing ? "已关注" : "关注", systemImage: isFollowing ? "checkmark" : "plus")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                     }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .disabled(busy)
                 }
-                Spacer()
                 Text(ccwDate(creation.createdAt))
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.45))
             }
+        }
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 10) {
+            if community.hasToken {
+                Menu {
+                    ForEach(Array(CommunityStore.reactions.enumerated()), id: \.offset) { pair in
+                        let r = pair.element
+                        Button {
+                            Task { await like(r.0) }
+                        } label: {
+                            Text("\(r.1) \(reactionName(r.0))\(likeAction == r.0 ? "（当前）" : "")")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(CommunityStore.reactionEmoji(likeAction))
+                        Text(likeAction == nil ? "点赞" : "已赞")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text(ccwCount(creation.likeCount))
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .glassEffect(likeAction != nil ? .regular.tint(.pink.opacity(0.25)) : .regular, in: .capsule)
+                }
+                .disabled(busy)
+
+                Button {
+                    Task { await toggleFavorite() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isFavorited ? "bookmark.fill" : "bookmark")
+                        Text(isFavorited ? "已收藏" : "收藏")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text(ccwCount(creation.favoriteCount))
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .glassEffect(isFavorited ? .regular.tint(.yellow.opacity(0.28)) : .regular, in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+            }
+            ShareLink(item: URL(string: "https://www.ccw.site/detail/\(creation.oid)") ?? URL(string: "https://www.ccw.site")!) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 38)
+                    .glassEffect(.regular, in: .capsule)
+            }
+        }
+    }
+
+    private func reactionName(_ a: String) -> String {
+        switch a {
+        case "LIKE": return "点赞"
+        case "HEART": return "爱心"
+        case "SMILE": return "笑脸"
+        case "SIX": return "666"
+        case "HANDSHAKE": return "握手"
+        case "FLOWER": return "鲜花"
+        case "WATERMELON": return "西瓜"
+        default: return a
         }
     }
 
@@ -470,7 +788,7 @@ struct CreationDetailView: View {
                 stat("播放", ccwCount(creation.viewCount), "play.fill", .cyan)
                 stat("点赞", ccwCount(creation.likeCount), "heart.fill", .pink)
                 stat("收藏", ccwCount(creation.favoriteCount), "bookmark.fill", .yellow)
-                stat("评论", ccwCount(creation.commentCount), "bubble.left.fill", .green)
+                stat("评论", ccwCount(commentTotal), "bubble.left.fill", .green)
             }
         }
     }
@@ -511,14 +829,22 @@ struct CreationDetailView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(creation.tags, id: \.self) { t in
-                    Text("#" + t)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.cyan.opacity(0.9))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .glassEffect(.regular, in: .capsule)
+                    Button {
+                        activeTagName = t
+                    } label: {
+                        Text("#" + t)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.cyan.opacity(0.9))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .glassEffect(.regular, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+        }
+        .navigationDestination(item: $activeTagName) { tag in
+            TagCreationsView(tag: tag)
         }
     }
 
@@ -535,6 +861,216 @@ struct CreationDetailView: View {
         .tint(.yellow)
         .foregroundStyle(.black)
         .controlSize(.large)
+    }
+
+    // MARK: 评论区
+
+    private var commentsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("评论 \(commentTotal)", systemImage: "bubble.left.and.bubble.right.fill")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Spacer()
+                if commentsLoading { ProgressView().tint(.yellow) }
+            }
+            if let e = commentsError {
+                Text(e).font(.caption).foregroundStyle(.orange)
+            }
+            if !community.hasToken {
+                Text("登录后可查看和发表评论")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
+            } else if comments.isEmpty && !commentsLoading {
+                Text("还没有评论，来抢沙发")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
+            } else {
+                ForEach(comments) { c in
+                    commentRow(c, isReply: lenientIsReply(c))
+                    if c.replyCount > 0 || repliesMap[c.id] != nil {
+                        Button {
+                            Task { await toggleReplies(c) }
+                        } label: {
+                            Text(expanded.contains(c.id) ? "收起回复" : "查看 \(c.replyCount) 条回复")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.cyan.opacity(0.9))
+                                .padding(.leading, 44)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if expanded.contains(c.id), let list = repliesMap[c.id] {
+                        ForEach(list) { r in
+                            commentRow(r, isReply: true)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    private func lenientIsReply(_ c: CCWComment) -> Bool {
+        if let p = c.parentId, p != 0 { return true }
+        return false
+    }
+
+    private func commentRow(_ c: CCWComment, isReply: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            AsyncImage(url: c.avatarURL) { phase in
+                if let img = phase.image {
+                    img.resizable().scaledToFill()
+                } else {
+                    Circle().fill(Color.white.opacity(0.15))
+                }
+            }
+            .frame(width: isReply ? 28 : 36, height: isReply ? 28 : 36)
+            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(c.commenterName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Text(ccwDate(c.createdAt))
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.4))
+                    Spacer(minLength: 0)
+                }
+                Text(c.content)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 16) {
+                    Button {
+                        Task { await toggleCommentLike(c) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: c.liked ? "heart.fill" : "heart")
+                                .foregroundStyle(c.liked ? .pink : .white.opacity(0.55))
+                            Text(c.likeCount > 0 ? "\(c.likeCount)" : "赞")
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                        .font(.caption2)
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        replyTarget = c
+                        inputFocused = true
+                    } label: {
+                        Text("回复")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(isReply ? 10 : 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .padding(.leading, isReply ? 38 : 0)
+    }
+
+    private var commentInputBar: some View {
+        VStack(spacing: 6) {
+            if let target = replyTarget {
+                HStack {
+                    Text("回复 @\(target.commenterName)")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                    Spacer()
+                    Button("取消") { replyTarget = nil; inputFocused = false }
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            HStack(spacing: 8) {
+                TextField(replyTarget == nil ? "写下你的评论…" : "回复 @\(replyTarget?.commenterName ?? "")", text: $commentText, axis: .vertical)
+                    .focused($inputFocused)
+                    .lineLimit(1...4)
+                    .foregroundStyle(.white)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                Button {
+                    Task { await sendComment() }
+                } label: {
+                    Image(systemName: sending ? "hourglass" : "paperplane.fill")
+                        .font(.footnote.weight(.bold))
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.yellow)
+                .foregroundStyle(.black)
+                .buttonBorderShape(.circle)
+                .disabled(commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .glassEffect(.regular.tint(Color.white.opacity(0.06)), in: .rect(cornerRadius: 24))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+    }
+}
+
+// MARK: - 按标签浏览作品
+
+struct TagCreationsView: View {
+    @EnvironmentObject var community: CommunityStore
+    let tag: String
+    @State private var items: [CCWCreation] = []
+    @State private var loading = true
+    @State private var error: String?
+    @State private var selected: CCWCreation?
+
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+            ScrollView {
+                if loading {
+                    ProgressView().tint(.yellow).frame(maxWidth: .infinity).padding(.top, 50)
+                } else if let e = error, items.isEmpty {
+                    Text(e).font(.footnote).foregroundStyle(.orange).padding(.top, 40)
+                } else if items.isEmpty {
+                    Text("这个标签下暂时没有作品").font(.subheadline).foregroundStyle(.white.opacity(0.55)).frame(maxWidth: .infinity).padding(.top, 60)
+                } else {
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(items) { w in
+                            Button { selected = w } label: { CreationCard(item: w) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                }
+            }
+        }
+        .navigationTitle("#" + tag)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $selected) { item in CreationDetailView(initial: item) }
+        .task { await load() }
+    }
+
+    private func load() async {
+        loading = true; error = nil
+        do {
+            let q = ["page": "1", "perPage": "30", "sortField": "createdAt", "sortType": "DESC"]
+            let body: [String: Any] = ["forEveryone": true, "tag": tag]
+            let p: CCWPage<CCWCreation> = try await CCWAPI.call("/creation/search/page", query: q, body: body, token: community.token, as: CCWPage<CCWCreation>.self)
+            items = p.data
+        } catch {
+            self.error = (error as? CCWError)?.errorDescription ?? error.localizedDescription
+        }
+        loading = false
     }
 }
 

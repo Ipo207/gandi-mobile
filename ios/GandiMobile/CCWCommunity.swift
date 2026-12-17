@@ -76,6 +76,7 @@ struct CCWCreation: Decodable, Identifiable, Hashable {
     let createdAt: Double?
     let projectLink: String?
     let screenMode: String?
+    let authorFollowing: String?
 
     var id: String { oid }
     var coverURL: URL? { ccwURL(cover) }
@@ -85,6 +86,12 @@ struct CCWCreation: Decodable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case oid, title, description, featuredCoverLink, latestCoverLink, creationRelease
         case student, likeCount, viewCount, favoriteCount, commentCount, tags, createdAt, screenMode
+    }
+    struct FollowKeys: CodingKey {
+        var stringValue: String
+        var intValue: Int?
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
     }
     struct ReleaseKeys: CodingKey {
         var stringValue: String
@@ -104,6 +111,11 @@ struct CCWCreation: Decodable, Identifiable, Hashable {
         tags = (try? c.decode([String].self, forKey: .tags)) ?? []
         createdAt = try? c.decode(Double.self, forKey: .createdAt)
         screenMode = try? c.decode(String.self, forKey: .screenMode)
+        var followStatus: String?
+        if let s2 = try? c.nestedContainer(keyedBy: FollowKeys.self, forKey: .student) {
+            followStatus = try? s2.decode(String.self, forKey: FollowKeys(stringValue: "followingStatus")!)
+        }
+        authorFollowing = followStatus
 
         var descText = (try? c.decode(String.self, forKey: .description)) ?? ""
         var releaseCover: String?
@@ -141,24 +153,41 @@ struct CCWCreation: Decodable, Identifiable, Hashable {
         }
     }
 
+    func withFavorite(_ n: Int) -> CCWCreation {
+        CCWCreation(oid: oid, title: title, desc: desc, cover: cover, authorName: authorName,
+                    authorAvatar: authorAvatar, authorOid: authorOid, authorBio: authorBio,
+                    likeCount: likeCount, viewCount: viewCount, favoriteCount: n,
+                    commentCount: commentCount, tags: tags, createdAt: createdAt,
+                    projectLink: projectLink, screenMode: screenMode, authorFollowing: authorFollowing)
+    }
+
+    func withCommentCount(_ n: Int) -> CCWCreation {
+        CCWCreation(oid: oid, title: title, desc: desc, cover: cover, authorName: authorName,
+                    authorAvatar: authorAvatar, authorOid: authorOid, authorBio: authorBio,
+                    likeCount: likeCount, viewCount: viewCount, favoriteCount: favoriteCount,
+                    commentCount: n, tags: tags, createdAt: createdAt,
+                    projectLink: projectLink, screenMode: screenMode, authorFollowing: authorFollowing)
+    }
+
     /// 本地即时修改点赞数用（详情页展示用副本）
     func withLike(_ n: Int) -> CCWCreation {
         CCWCreation(oid: oid, title: title, desc: desc, cover: cover, authorName: authorName,
                     authorAvatar: authorAvatar, authorOid: authorOid, authorBio: authorBio,
                     likeCount: n, viewCount: viewCount, favoriteCount: favoriteCount,
                     commentCount: commentCount, tags: tags, createdAt: createdAt,
-                    projectLink: projectLink, screenMode: screenMode)
+                    projectLink: projectLink, screenMode: screenMode, authorFollowing: authorFollowing)
     }
 
     init(oid: String, title: String, desc: String, cover: String?, authorName: String,
          authorAvatar: String?, authorOid: String?, authorBio: String?, likeCount: Int,
          viewCount: Int, favoriteCount: Int, commentCount: Int, tags: [String],
-         createdAt: Double?, projectLink: String?, screenMode: String?) {
+         createdAt: Double?, projectLink: String?, screenMode: String?, authorFollowing: String? = nil) {
         self.oid = oid; self.title = title; self.desc = desc; self.cover = cover
         self.authorName = authorName; self.authorAvatar = authorAvatar; self.authorOid = authorOid
         self.authorBio = authorBio; self.likeCount = likeCount; self.viewCount = viewCount
         self.favoriteCount = favoriteCount; self.commentCount = commentCount; self.tags = tags
         self.createdAt = createdAt; self.projectLink = projectLink; self.screenMode = screenMode
+        self.authorFollowing = authorFollowing
     }
 }
 

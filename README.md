@@ -81,9 +81,27 @@ App 新增原生「社区」标签页，直接接入 CCW 网页版所用的社�
 
 登录方式：App 内「登录共创世界」会打开官方登录页，登录成功后自动读取 `ccw.site` 的 HttpOnly `token` cookie 保存到本机并校验（不会上传到任何第三方）；也可以在设置里手动粘贴令牌。作品详情页的「开始游玩」用 WKWebView 打开 `https://www.ccw.site/detail/<oid>` 官方播放器——游戏运行时必须用网页引擎，其余界面均为原生 SwiftUI。
 
+互动能力（全部原生界面）：
+
+| 功能 | 接口 |
+| --- | --- |
+| 7 种表情点赞 / 查询点赞状态 | `POST /creation_stats/like` `{oid, action}`、`POST /creation/like/detail` `{creationOid}` |
+| 收藏 / 取消收藏 / 状态 | `POST /creation_favorite/favorite\|unfavorite` `{creationOid}`、`POST /creation_favorite/detail` |
+| 关注 / 取关创作者 | `POST /study-community/following/follow\|unfollow` `{followingOid}` |
+| 评论列表 | `POST /comment/page_by_topic?page=&perPage=&sortField=createdAt&sortType=DESC` `{subjectOid,subjectType:"CREATION",sectionType:"COMMENT"}` |
+| 发评论 / 回复评论 | `POST /comment/create` `{content, sectionType:"COMMENT", topic:{subjectOid,subjectType:"CREATION"}}`、`POST /comment/reply` `{content, replyToId}` |
+| 回复列表 | `POST /comment/page` `{topicId, parentId, statuses}` |
+| 评论点赞 / 取消 | `POST /comment/like_record/create\|delete` `{commentId}` |
+| 浏览计数 | `POST /creation_stats/view` `{oid, inviteCode:""}` |
+| 创作者主页 | `POST /user-card/detail` `{oid}`、`POST /creation/page_by_student?page=&perPage=&sortField=&sortType=` `{studentOids:[oid]}` |
+| 我的收藏 / 我的关注 | `POST /creation_favorite/page` `{studentOid}`、`POST /student/following/page` `{studentOid}` |
+| 消息中心 | `POST /notification/v3/summary`、`POST /notification/v3/page` `{group,filter,cursor,pageSize}`、`POST /notification/v3/mark_read` `{group:"ALL", readToken}` |
+| 按标签浏览 | `POST /creation/search/page` `{forEveryone:true, tag}` |
+
 ## 已知边界
 
-- 社区功能需要 CCW 账号登录（社区接口全部要求 token，未登录只返回 401）；发布作品、点赞、评论等写操作暂未接入，社区页目前是浏览 + 搜索 + 游玩 + 我的作品；
+- 社区功能需要 CCW 账号登录（社区接口全部要求 token，未登录只返回 401）；已支持浏览、搜索、标签筛选、详情与游玩、表情点赞、收藏、关注、评论/回复/评论点赞、创作者主页、我的作品/收藏/关注、消息通知；
+- 「发布作品 / 修改已发布作品介绍」需要把 Gandi 3 工程压缩包和封面直传 CCW 云存储（`storage/post-policy` + COS 直传 + `creation/create` + `creation/submit`），依赖编辑器云端会话，暂未在 App 内提供，可在网页版发布。
 - 内置离线模式下不带 CCW 发布 / 多人协作（需要官方站点服务与构建期配置），编辑器本地功能完整；
 - Swift 工程在 GitHub Actions 的 `macos-26` Runner 上编译，本地不需要 Mac；
 - 免费 Apple ID 自签周期 7 天，这是苹果限制。
